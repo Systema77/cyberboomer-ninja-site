@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Radio Systema 77 · cyberboomer.ninja</title>
+<meta name="description" content="Radio Systema 77: musica nostra. In onda alle 20.26, ora di Roma. Fuori orario si sente la replica.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://cyberboomer.ninja/radio.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Radio Systema 77">
+<meta property="og:description" content="Musica nostra. In onda alle 20.26, ora di Roma.">
+<meta property="og:url" content="https://cyberboomer.ninja/radio.html">
+<meta property="og:image" content="https://cyberboomer.ninja/og-image.png">
+<meta property="og:site_name" content="Cyber Boomer">
+<meta property="og:locale" content="it_IT">
+<link rel="stylesheet" href="/stile.css">
+<style>
+  /* La radio, vicino alle lezioni (ordine del Direttore, 04/12). — ECHO */
+  .radio{ max-width:760px; margin:0 auto; padding:2.4rem 1.5rem 3rem; line-height:1.6; }
+  .radio a{ color:var(--voice); }
+  .radio h1{ font-family:var(--font-mono); letter-spacing:.2em; color:var(--text-hi); margin:1.2rem 0; }
+  .radio p{ margin:0 0 1rem; }
+  .stato-radio, .riga-mono, .settimana{ font-family:var(--font-mono); font-size:.76rem; letter-spacing:.08em; color:var(--text-lo); }
+  .stato-radio{ color:var(--voice); text-transform:uppercase; }
+  .spia{ display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--voice); }
+  .diretta .spia{ animation:respiro 2.4s ease-in-out infinite; }
+  @keyframes respiro{ 50%{ opacity:.3; } }
+  @media (prefers-reduced-motion: reduce){ .diretta .spia{ animation:none; } }
+  #tasto, .onda-vecchia{ font-family:var(--font-mono); cursor:pointer; color:var(--text-hi); background:var(--bg-surface); border:2px solid var(--voice); padding:.7em 1.1em; }
+  #tasto[disabled]{ cursor:default; }
+  .onda-vecchia[aria-pressed="true"]{ background:var(--voice); color:var(--bg-deep); }
+  audio{ display:none; width:100%; margin:1rem 0; }
+  audio.visibile{ display:block; }
+  .onde, .settimana{ display:flex; flex-wrap:wrap; gap:.5rem 1.2rem; margin-bottom:1.6rem; }
+  .onde[hidden], .settimana[hidden]{ display:none; }
+  .settimana .oggi{ color:var(--voice); }
+</style>
+</head>
+<body>
+<main class="radio">
+  <p><a href="/">← Cyber Boomer</a> · <a href="/lezioni/index.html">Lezioni gratis</a></p>
+  <h1>RADIO SYSTEMA 77</h1>
+  <p class="stato-radio" id="stato"><span class="spia"></span> <span id="stato-onda">accesa</span> · <span id="quando">sto guardando l’orario…</span></p>
+  <p>Musica nostra. Nessun campione di nessuno.<br>Va in onda alle <strong>20.26</strong>, ora di Roma. Fuori orario si sente la replica.</p>
+  <p>La radio la accendi tu: niente parte da solo.</p>
+  <button id="tasto" type="button">▶&ensp;Ascolta l'onda</button>
+  <audio id="onda" preload="none" src="https://radio-anima.pages.dev/audio/onda-01-diretta.mp3"></audio>
+  <p class="riga-mono" id="esito">pronta</p>
+  <div id="archivio" hidden>
+    <p class="riga-mono">o risenti una replica, dall’inizio</p>
+    <div class="onde" id="onde"></div>
+  </div>
+  <div class="settimana" id="settimana" hidden></div>
+</main>
+<script>
+(function(){
+
+  var CASA_ONDA = 'https://radio-anima.pages.dev/';
+
+  var ORA = 20, MIN = 26;
+
+  var FINESTRA_RIPIEGO = 15 * 60;   // secondi, SOLO se la radio non dichiara la durata
+  var DERIVA_MAX = 3;               // secondi tollerati di scarto al risveglio della scheda
+
+  var t=document.getElementById('tasto'), a=document.getElementById('onda'), e=document.getElementById('esito');
+  var stato=document.getElementById('stato'), quando=document.getElementById('quando');
+  var pronta = 'pronta';   // cosa dice la riga sotto il tasto quando non suona
+  var PROGRAMMA = null;    // l'onda di OGGI, quando la radio ce l'ha detta
+
+  var DA_ARCHIVIO = false;
+
+  function oraFinta(){
+    var m = /[?&]finta=(\d{1,2})[:.](\d{2})/.exec(location.search);
+    return m ? (parseInt(m[1],10)*3600 + parseInt(m[2],10)*60) : null;
+  }
+
+  function secondiRoma(){
+    var f0 = oraFinta();
+    if(f0 !== null) return f0;
+    var f=new Intl.DateTimeFormat('it-IT',{timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+    var h=0,m=0,s=0;
+    f.formatToParts(new Date()).forEach(function(x){ if(x.type==='hour')h=+x.value; if(x.type==='minute')m=+x.value; if(x.type==='second')s=+x.value; });
+    return (h%24)*3600 + m*60 + s;   // a mezzanotte certi motori dicono 24 invece di 0
+  }
+
+  var GIORNI = {Sun:0, Mon:1, Tue:2, Wed:3, Thu:4, Fri:5, Sat:6};
+  function giornoRoma(){
+    return GIORNI[new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Rome',weekday:'short'}).format(new Date())];
+  }
+
+  function scegliOnda(diretta){
+    if(!PROGRAMMA || !a.paused || DA_ARCHIVIO) return;
+    var pezzo = diretta ? PROGRAMMA.diretta : (PROGRAMMA.replica || PROGRAMMA.diretta);
+    if(!pezzo || !pezzo.file) return;
+    var url = CASA_ONDA + PROGRAMMA.base + pezzo.file;
+    if(a.src !== url) a.src = url;
+  }
+
+  function statoOnda(){
+    var durata = (PROGRAMMA && PROGRAMMA.diretta && +PROGRAMMA.diretta.durata_s) || FINESTRA_RIPIEGO;
+    var inizio = (ORA*60+MIN)*60, adesso = secondiRoma();
+    if(adesso >= inizio && adesso < inizio + durata)
+      return { diretta:true, offset: adesso - inizio, durata: durata };
+    return { diretta:false, offset:0, durata: durata };
+  }
+
+  function dipingiOrario(){
+    var s = statoOnda();
+    stato.classList.toggle('diretta', s.diretta);
+    quando.textContent = s.diretta ? 'in diretta adesso' : 'in replica';
+    scegliOnda(s.diretta);
+  }
+  dipingiOrario();
+  setInterval(dipingiOrario, 30000);
+
+  var SALTO = 0;    // secondi da cui entrare appena arrivano i metadati; 0 = nessun salto
+  var AVVISO = '';  // se il salto si rivela impossibile, cosa dire invece di «sta suonando»
+
+  function diciSotto(){
+    if(AVVISO){ e.textContent = AVVISO; return; }   // un avviso batte tutto: è la cosa meno ovvia
+    e.textContent = a.paused ? pronta : 'sta suonando';
+  }
+
+  function parti(){
+    var p = a.play();
+    if(p && p.catch) p.catch(function(err){
+
+      if(err && err.name === 'AbortError') return;
+      e.textContent = 'il browser non lascia partire l\u2019audio \u2014 usa i comandi qui sotto';
+    });
+  }
+
+  function vaiA(secondi, giaRiprovato){
+    if(!a.duration || !isFinite(a.duration)) return;
+    var riprendi = !a.paused;
+    if(riprendi) a.pause();          // saltare mentre suona interrompe il play
+    a.addEventListener('seeked', function(){
+
+      if(Math.abs(a.currentTime - secondi) <= DERIVA_MAX){ AVVISO = ''; }
+      else if(!giaRiprovato && a.readyState < 4){
+
+        a.addEventListener('canplaythrough', function(){
+          var s = statoOnda();
+          if(!DA_ARCHIVIO && s.diretta && s.offset > 0) vaiA(s.offset, true);
+        }, {once:true});
+      }
+      else {
+
+        AVVISO = 'l\u2019onda riparte dall\u2019inizio: da qui non si entra a met\u00e0';
+        diciSotto();
+      }
+      if(riprendi) parti();
+    }, {once:true});
+    a.currentTime = Math.min(secondi, a.duration - 1);
+  }
+
+  a.addEventListener('loadedmetadata', function(){
+    if(!SALTO) return;
+    SALTO = 0;
+    var s = statoOnda();
+    if(!DA_ARCHIVIO && s.diretta && s.offset > 0) vaiA(s.offset);
+  });
+
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden || a.paused || DA_ARCHIVIO) return;
+    var s = statoOnda();
+    if(!s.diretta || !a.duration || !isFinite(a.duration)) return;
+    if(Math.abs(a.currentTime - s.offset) > DERIVA_MAX)
+      a.currentTime = Math.min(s.offset, a.duration - 1);
+  });
+
+  function nomeCorto(titolo, numero){
+    var n = String(titolo || '').split('·').pop().trim();
+    return n || ('onda ' + (numero || '?'));
+  }
+
+  function segnaScelta(scelto){
+    var b = document.querySelectorAll('.onda-vecchia');
+    for(var i=0;i<b.length;i++) b[i].setAttribute('aria-pressed', b[i]===scelto ? 'true' : 'false');
+  }
+
+  function costruisciArchivio(settimana, radice){
+    var viste={}, elenco=[], g, v, f;
+    for(g=0; g<7; g++){
+      v = settimana[String(g)];
+      if(!v || !v.replica || !v.replica.file) continue;
+      f = v.replica.file;
+      if(viste[f]) continue;               // sette giorni, ma le onde si ripetono
+      viste[f] = 1;
+      elenco.push({ file:f, nome:nomeCorto(v.titolo, v.onda) });
+    }
+    if(!elenco.length) return;             // niente repliche: niente archivio, e niente promesse
+    var dove = document.getElementById('onde');
+    elenco.forEach(function(o){
+      var b = document.createElement('button');
+      b.type='button'; b.className='onda-vecchia'; b.textContent=o.nome;
+      b.setAttribute('aria-pressed','false');
+      b.addEventListener('click', function(){ suonaReplica(radice + o.file, b, o.nome); });
+      dove.appendChild(b);
+    });
+    document.getElementById('archivio').hidden = false;
+  }
+
+  function suonaReplica(url, bottone, nome){
+    DA_ARCHIVIO = true;
+
+    AVVISO = '';
+    if(a.src !== url) a.src = url;
+    segnaScelta(bottone);
+    pronta = nome + ' · replica';
+    a.classList.add('visibile'); a.controls = true;
+    parti();
+
+    diciSotto();
+  }
+
+  var NOMI_GIORNI = ['dom','lun','mar','mer','gio','ven','sab'];
+  function dipingiSettimana(settimana){
+    var dove = document.getElementById('settimana'), oggi = giornoRoma(), g, v, s;
+    for(g=0; g<7; g++){
+      v = settimana[String(g)];
+      s = document.createElement('span');
+      if(g === oggi) s.className = 'oggi';
+      s.textContent = NOMI_GIORNI[g] + ' · ' +
+        (v && v.diretta && v.diretta.file ? nomeCorto(v.titolo, v.onda) : 'non si trasmette');
+      dove.appendChild(s);
+    }
+    dove.hidden = false;
+  }
+
+  fetch(CASA_ONDA + 'onda.json', {cache:'no-cache'})
+    .then(function(r){ if(!r.ok) throw 0; return r.json(); })
+    .then(function(o){
+
+      var oggi = (o.settimana || {})[String(giornoRoma())] || o;
+      var d = oggi.diretta;
+      if(!d || !d.file) throw 0;
+      PROGRAMMA = { base: o.base || '', diretta: d, replica: oggi.replica };
+
+      var nome = nomeCorto(oggi.titolo || o.titolo, oggi.onda || o.onda);
+      PROGRAMMA.nome = nome;   // serve per tornare indietro dall'archivio
+      document.getElementById('stato-onda').textContent = 'accesa \u00b7 ' + nome;
+      pronta = nome + ' \u00b7 pronta';
+      if(a.paused) e.textContent = pronta;
+      dipingiOrario();   // mette la sorgente giusta: diretta o replica
+
+      if(o.settimana){
+        costruisciArchivio(o.settimana, CASA_ONDA + (o.base || ''));
+        dipingiSettimana(o.settimana);
+      }
+    })
+    .catch(function(){
+      e.textContent = 'non ho potuto chiedere alla radio quale onda \u00e8 in corso: senti l\u2019ultima che conosco';
+    });
+
+  t.addEventListener('click', function(){
+    a.classList.add('visibile'); a.controls=true;
+
+    if(DA_ARCHIVIO){
+      DA_ARCHIVIO = false; segnaScelta(null);
+      a.pause();                             // in pausa, cos\u00ec scegliOnda pu\u00f2 cambiare sorgente
+      dipingiOrario();                       // e rimette l'onda di oggi, diretta o replica
+      if(PROGRAMMA && PROGRAMMA.nome) pronta = PROGRAMMA.nome + ' \u00b7 pronta';
+    }
+    if(a.paused){
+
+      var s = statoOnda();
+      if(!DA_ARCHIVIO && s.diretta && s.offset > 0){
+        if(a.readyState >= 1) vaiA(s.offset); else SALTO = s.offset;
+      }
+
+      else AVVISO = '';
+      parti();
+    }
+    else a.pause();
+  });
+  a.addEventListener('playing',function(){ t.innerHTML='\u275A\u275A&ensp;Pausa';
+
+    diciSotto(); });
+
+  a.addEventListener('pause',  function(){ t.innerHTML='\u25B6&ensp;Ascolta l\u2019onda';
+    diciSotto(); });
+  a.addEventListener('error',  function(){
+    t.disabled=true; t.innerHTML='onda non raggiungibile';
+    e.textContent='il file dell\u2019onda non risponde: lo diciamo invece di far finta'; });
+})();
+</script>
+</body>
+</html>
