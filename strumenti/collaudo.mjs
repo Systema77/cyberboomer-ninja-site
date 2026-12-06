@@ -190,6 +190,8 @@ const CASA = {
   // link su cui il lettore sceglie di cliccare: qui la pagina attinge senza chiedere.
   // Oggi VUOTO: gli ascolti avranno un host media, e si scrivera' qui prima.
   hostMediaAmmessi: [
+    // la radio (ordine del Direttore, 04/12): onda.json e audio, flusso di SUONO
+    'https://radio-anima.pages.dev/',
     // la piazza (ECHO-20 = 1, ECHO-22 = 1, 04/10): il Worker di SQUELCH, solo JSON, niente cookie
     'https://piazza-ninja.insieme.workers.dev/',
   ],
